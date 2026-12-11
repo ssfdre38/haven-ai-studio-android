@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.HavenAIStudio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">#07070D</item>
+        <item name="android:navigationBarColor">#07070D</item>
+        <item name="android:windowBackground">#07070D</item>
+        <item name="android:windowSplashScreenBackground">#07070D</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

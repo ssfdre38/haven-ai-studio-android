@@ -1,5 +1,15 @@
 package com.barrersoftware.havenstudio.api
 
+class HavenAuthExpiredException(message: String = "Session expired — please sign in or scan QR to reconnect.") :
+    Exception(message)
+
+enum class WsConnectionState {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING
+}
+
 data class AuthConfig(
     val requireAuth: Boolean = true,
     val allowRegistration: Boolean = true,
@@ -11,6 +21,26 @@ data class UserSession(
     val token: String = "",
     val username: String = "",
     val isAdmin: Boolean = false
+)
+
+data class QrPairingPayload(
+    val ips: List<String>,
+    val port: Int,
+    val code: String,
+    val username: String = ""
+)
+
+data class ConversationSummary(
+    val id: String,
+    val title: String,
+    val updatedAt: String = ""
+)
+
+data class AgentToolTrace(
+    val tool: String,
+    val args: String = "",
+    val result: String? = null,
+    val iteration: Int = 0
 )
 
 data class CompanionProfile(
@@ -49,6 +79,7 @@ data class ChatUiMessage(
     val role: String, // "user" | "assistant" | "system"
     val content: String,
     val imageBase64: String? = null,
+    val toolTraces: List<AgentToolTrace> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis(),
     val isStreaming: Boolean = false
 )

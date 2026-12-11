@@ -2,12 +2,16 @@ package com.barrersoftware.havenstudio.api
 
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -16,6 +20,12 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 class HavenApiClient {
+
+    private val probeHttp = OkHttpClient.Builder()
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(2500, TimeUnit.MILLISECONDS)
+        .writeTimeout(2500, TimeUnit.MILLISECONDS)
+        .build()
 
     private val quickHttp = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -46,6 +56,83 @@ class HavenApiClient {
         }
         return this
     }
+
+    private fun checkAuthFailure(resp: Response) {
+        if (resp.code == 401) {
+            throw HavenAuthExpiredException()
+        }
+    }
+
+    // ── QR Payload Parsing & Multi-IP Parallel Auto-Discovery ────────────────
+
+    fun parseQrPayload(raw: String): QrPairingPayload? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("{")) return null
+        return runCatching {
+            val j = JSONObject(trimmed)
+            val code = j.optString("code", "").trim().uppercase()
+            if (code.length < 4) return null
+            val port = j.optInt("port", 18799)
+            val username = j.optString("username", "")
+            val ips = mutableListOf<String>()
+            j.optJSONArray("ips")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { ips.add(it) }
+                }
+            }
+            val singleIp = j.optString("ip", "").trim()
+            if (singleIp.isNotBlank() && singleIp !in ips) ips.add(singleIp)
+            val singleHost = j.optString("host", "").trim()
+            if (singleHost.isNotBlank() && singleHost !in ips) ips.add(singleHost)
+            if (ips.isEmpty()) return null
+            QrPairingPayload(ips = ips.distinct(), port = port, code = code, username = username)
+        }.getOrNull()
+    }
+
+    suspend fun raceReachableServerUrl(ips: List<String>, port: Int): String? = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val candidates = ips
+                .map { it.trim() }
+                .filter { it.isNotBlank() && !it.startsWith("169.254.") }
+                .map { ip ->
+                    if (ip.startsWith("http://", true) || ip.startsWith("https://", true)) {
+                        ip.trimEnd('/')
+                    } else {
+                        "http://$ip:$port"
+                    }
+                }
+                .distinct()
+
+            if (candidates.isEmpty()) return@coroutineScope null
+
+            val results = Channel<String?>(candidates.size)
+            val jobs = candidates.map { candidate ->
+                launch {
+                    val reachable = runCatching {
+                        val req = Request.Builder()
+                            .url("$candidate/api/auth/config")
+                            .get()
+                            .build()
+                        probeHttp.newCall(req).execute().use { it.isSuccessful }
+                    }.getOrDefault(false)
+                    results.trySend(if (reachable) candidate else null)
+                }
+            }
+
+            var winner: String? = null
+            repeat(candidates.size) {
+                val res = results.receive()
+                if (res != null && winner == null) {
+                    winner = res
+                    jobs.forEach { if (it.isActive) it.cancel() }
+                    return@coroutineScope winner
+                }
+            }
+            winner
+        }
+    }
+
+    // ── Authentication & Mobile Pairing ──────────────────────────────────────
 
     suspend fun getAuthConfig(serverUrl: String): Result<AuthConfig> = withContext(Dispatchers.IO) {
         runCatching {
@@ -114,9 +201,10 @@ class HavenApiClient {
         withContext(Dispatchers.IO) {
             runCatching {
                 val base = normalizeBase(serverUrl)
+                val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
                 val payload = JSONObject()
                     .put("code", code.trim().uppercase())
-                    .put("deviceName", "${Build.MANUFACTURER} ${Build.MODEL}")
+                    .put("device_name", deviceLabel)
                     .toString()
 
                 val req = Request.Builder()
@@ -140,6 +228,90 @@ class HavenApiClient {
             }
         }
 
+    // ── Synced SQLite Conversations ──────────────────────────────────────────
+
+    suspend fun listConversations(session: UserSession): Result<List<ConversationSummary>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/conversations")
+                    .withAuth(session.token)
+                    .get()
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val arr = JSONArray(resp.body?.string()?.trim()?.ifBlank { "[]" } ?: "[]")
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val id = o.optString("id")
+                            if (id.isNotBlank()) {
+                                add(
+                                    ConversationSummary(
+                                        id = id,
+                                        title = o.optString("title", "Conversation").ifBlank { "Conversation" },
+                                        updatedAt = o.optString("updated_at", o.optString("created_at", ""))
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    suspend fun getConversationMessages(session: UserSession, conversationId: String): Result<List<ChatUiMessage>> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val enc = URLEncoder.encode(conversationId, "UTF-8")
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/conversations/$enc/messages")
+                    .withAuth(session.token)
+                    .get()
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                    val arr = JSONArray(resp.body?.string()?.trim()?.ifBlank { "[]" } ?: "[]")
+                    buildList {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.getJSONObject(i)
+                            val role = o.optString("role", "assistant")
+                            val content = o.optString("content", "")
+                            if (role == "user" || role == "assistant") {
+                                add(
+                                    ChatUiMessage(
+                                        id = "db_${o.optInt("id", i)}_$i",
+                                        role = role,
+                                        content = content
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+    suspend fun deleteConversation(session: UserSession, conversationId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val enc = URLEncoder.encode(conversationId, "UTF-8")
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/conversations/$enc")
+                    .withAuth(session.token)
+                    .delete()
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                }
+            }
+        }
+
+    // ── Companion & Stack Status ─────────────────────────────────────────────
+
     suspend fun getCompanion(session: UserSession): Result<CompanionProfile> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -149,6 +321,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     parseCompanion(JSONObject(resp.body?.string() ?: "{}"))
                 }
@@ -176,6 +349,7 @@ class HavenApiClient {
                     .build()
 
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     val raw = resp.body?.string() ?: "{}"
                     val j = JSONObject(raw)
                     if (!resp.isSuccessful) error(j.optString("error", "Update failed (HTTP ${resp.code})"))
@@ -210,6 +384,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val j = JSONObject(resp.body?.string() ?: "{}")
                     val cp = j.optJSONObject("control_plane")
@@ -245,6 +420,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val raw = resp.body?.string()?.trim() ?: "[]"
                     val list = mutableListOf<LlmModelItem>()
@@ -265,6 +441,8 @@ class HavenApiClient {
                 }
             }
         }
+
+    // ── SSE Chat Fallback (/v1/chat/completions) ─────────────────────────────
 
     suspend fun streamChatCompletion(
         session: UserSession,
@@ -316,6 +494,7 @@ class HavenApiClient {
 
             val acc = StringBuilder()
             streamHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
                 if (!resp.isSuccessful) {
                     val errText = resp.body?.string().orEmpty()
                     val errMsg = runCatching { JSONObject(errText).optString("error") }.getOrNull()
@@ -367,6 +546,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val j = JSONObject(resp.body?.string() ?: "{}")
                     val arr = j.optJSONArray(key) ?: JSONArray()
@@ -411,6 +591,7 @@ class HavenApiClient {
                 .build()
 
             streamHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
                 val raw = resp.body?.string() ?: "{}"
                 val j = runCatching { JSONObject(raw) }.getOrNull()
                 if (!resp.isSuccessful) {
@@ -435,6 +616,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     resp.body?.bytes() ?: error("Empty image")
                 }
@@ -452,6 +634,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                     val j = JSONObject(resp.body?.string() ?: "{}")
                     val hwObj = j.optJSONObject("hardware")
@@ -551,6 +734,7 @@ class HavenApiClient {
                 .build()
 
             quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
                 val raw = resp.body?.string() ?: "{}"
                 val j = runCatching { JSONObject(raw) }.getOrNull()
                 if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
@@ -568,6 +752,7 @@ class HavenApiClient {
                     .post("{}".toRequestBody(jsonMediaType))
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     if (!resp.isSuccessful) error("HTTP ${resp.code}")
                 }
             }
@@ -583,6 +768,7 @@ class HavenApiClient {
                     .post(body.toRequestBody(jsonMediaType))
                     .build()
                 streamHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     val raw = resp.body?.string() ?: "{}"
                     val j = runCatching { JSONObject(raw) }.getOrNull()
                     if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
@@ -601,6 +787,7 @@ class HavenApiClient {
                     .delete()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     val raw = resp.body?.string() ?: "{}"
                     val j = runCatching { JSONObject(raw) }.getOrNull()
                     if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
@@ -621,6 +808,7 @@ class HavenApiClient {
                     .get()
                     .build()
                 quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
                     val raw = resp.body?.string() ?: "{}"
                     if (!resp.isSuccessful) error("HMB search failed (HTTP ${resp.code})")
                     val j = JSONObject(raw)
@@ -660,6 +848,7 @@ class HavenApiClient {
                 .post(body.toRequestBody(jsonMediaType))
                 .build()
             quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
                 if (!resp.isSuccessful) error("HMB save failed (HTTP ${resp.code})")
                 "Committed [$category] anchor to shared 64-bit HMB vault."
             }

@@ -18,11 +18,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -38,13 +43,16 @@ import androidx.compose.ui.unit.sp
 import com.barrersoftware.havenstudio.HavenStudioUiState
 import com.barrersoftware.havenstudio.HavenViewModel
 import com.barrersoftware.havenstudio.StudioTab
+import com.barrersoftware.havenstudio.api.AgentToolTrace
 import com.barrersoftware.havenstudio.api.ChatUiMessage
+import com.barrersoftware.havenstudio.api.WsConnectionState
 import com.barrersoftware.havenstudio.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     ui: HavenStudioUiState,
@@ -55,6 +63,7 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
     var modelMenuOpen by remember { mutableStateOf(false) }
+    var showConversationsSheet by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -75,10 +84,136 @@ fun ChatScreen(
         }
     }
 
+    if (showConversationsSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showConversationsSheet = false },
+            containerColor = HavenSurface,
+            contentColor = HavenTextPrimary
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            "Synced Conversations",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = HavenTextPrimary
+                        )
+                        Text(
+                            "Shared live with your Haven Web UI SQLite database",
+                            fontSize = 11.sp,
+                            color = HavenTextMuted
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            vm.startNewConversation()
+                            showConversationsSheet = false
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = HavenViolet),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+                        Spacer(Modifier.width(4.dp))
+                        Text("New Chat", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                }
+
+                HorizontalDivider(color = HavenBorder)
+
+                if (ui.conversations.isEmpty()) {
+                    Text(
+                        "No saved conversations yet — send a message to create your first synced thread.",
+                        color = HavenTextMuted,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(ui.conversations, key = { it.id }) { conv ->
+                            val isActive = conv.id == ui.activeConversationId
+                            Surface(
+                                onClick = {
+                                    vm.selectConversation(conv.id)
+                                    showConversationsSheet = false
+                                },
+                                color = if (isActive) HavenViolet.copy(alpha = 0.22f) else HavenSurfaceElevated,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(
+                                        1.dp,
+                                        if (isActive) HavenVioletBright else HavenBorder,
+                                        RoundedCornerShape(12.dp)
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Forum,
+                                        contentDescription = null,
+                                        tint = if (isActive) HavenCyanBright else HavenTextMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            conv.title,
+                                            color = HavenTextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (conv.updatedAt.isNotBlank()) {
+                                            Text(
+                                                conv.updatedAt.take(19).replace('T', ' '),
+                                                color = HavenTextMuted,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { vm.deleteConversation(conv.id) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete conversation",
+                                            tint = HavenRed.copy(alpha = 0.8f),
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(HavenBg)
+            .imePadding()
     ) {
         // Top Header Bar
         Surface(
@@ -90,34 +225,51 @@ fun ChatScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(onClick = {
+                    vm.refreshConversations()
+                    showConversationsSheet = true
+                }) {
+                    Icon(Icons.Default.Menu, contentDescription = "Conversations", tint = HavenTextPrimary)
+                }
+
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(HavenViolet.copy(alpha = 0.2f))
                         .border(1.dp, HavenVioletBright.copy(alpha = 0.5f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(ui.companion.avatar.ifBlank { "✦" }, fontSize = 18.sp)
+                    Text(ui.companion.avatar.ifBlank { "✦" }, fontSize = 16.sp)
                 }
 
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             text = ui.companion.name.ifBlank { "Haven" },
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
+                            fontSize = 15.sp,
                             color = HavenTextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.width(6.dp))
-                        StatusDot(online = ui.stackStatus.llmOnline)
+                        val (wsLabel, wsColor) = when (ui.wsState) {
+                            WsConnectionState.CONNECTED -> "WS Live" to HavenGreen
+                            WsConnectionState.CONNECTING, WsConnectionState.RECONNECTING -> "Syncing…" to HavenAmber
+                            WsConnectionState.DISCONNECTED -> "REST" to HavenCyanBright
+                        }
+                        BadgePill(
+                            text = wsLabel,
+                            accent = wsColor,
+                            modifier = Modifier.clickable {
+                                if (ui.wsState != WsConnectionState.CONNECTED) vm.reconnectWebSocket()
+                            }
+                        )
                     }
 
                     Box {
@@ -130,17 +282,17 @@ fun ChatScreen(
                         ) {
                             Text(
                                 text = ui.selectedModelId.ifBlank { "No model loaded — tap Models" },
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 color = HavenCyanBright,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 210.dp)
+                                modifier = Modifier.widthIn(max = 185.dp)
                             )
                             Icon(
                                 Icons.Default.ArrowDropDown,
                                 contentDescription = "Select model",
                                 tint = HavenCyanBright,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                         }
 
@@ -179,15 +331,20 @@ fun ChatScreen(
                     }
                 }
 
-                if (ui.messages.isNotEmpty()) {
-                    IconButton(onClick = { vm.clearChat() }) {
+                // Agent Mode Toggle Chip (HMB + MCP + Plugins + Diffusion Tools)
+                FilterChip(
+                    selected = ui.agentModeEnabled,
+                    onClick = { vm.toggleAgentMode() },
+                    label = { Text("Agent", fontSize = 11.sp) },
+                    leadingIcon = {
                         Icon(
-                            Icons.Default.DeleteSweep,
-                            contentDescription = "Clear chat",
-                            tint = HavenTextMuted
+                            Icons.Default.SmartToy,
+                            contentDescription = "Agent Mode",
+                            modifier = Modifier.size(15.dp)
                         )
-                    }
-                }
+                    },
+                    modifier = Modifier.padding(end = 4.dp)
+                )
             }
         }
         HorizontalDivider(color = HavenBorder, thickness = 1.dp)
@@ -234,9 +391,12 @@ fun ChatScreen(
                         onClick = { vm.selectTab(StudioTab.MODELS) }
                     )
                     QuickPromptCard(
-                        title = "🎭 Customize Companion Identity & Soul",
-                        subtitle = "Choose preset or craft your own persona",
-                        onClick = { vm.selectTab(StudioTab.STACK) }
+                        title = "💬 Browse Synced Web UI Conversations (${ui.conversations.size})",
+                        subtitle = "Continue any desktop conversation right from your phone",
+                        onClick = {
+                            vm.refreshConversations()
+                            showConversationsSheet = true
+                        }
                     )
                 }
             }
@@ -316,7 +476,13 @@ fun ChatScreen(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message ${ui.companion.name} or /imagine…", fontSize = 14.sp) },
+                placeholder = {
+                    Text(
+                        if (ui.agentModeEnabled) "Ask ${ui.companion.name} (Agent + HMB + MCP)…"
+                        else "Message ${ui.companion.name} or /imagine…",
+                        fontSize = 14.sp
+                    )
+                },
                 maxLines = 4,
                 shape = RoundedCornerShape(22.dp),
                 colors = OutlinedTextFieldDefaults.colors(
@@ -394,7 +560,7 @@ private fun ChatMessageBubble(
                 bottomEnd = if (isUser) 4.dp else 16.dp
             ),
             modifier = Modifier
-                .widthIn(max = 320.dp)
+                .widthIn(max = 328.dp)
                 .border(
                     1.dp,
                     if (isUser) HavenViolet.copy(alpha = 0.5f) else HavenBorder,
@@ -407,6 +573,16 @@ private fun ChatMessageBubble(
                 )
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
+                if (msg.toolTraces.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    ) {
+                        msg.toolTraces.forEach { trace ->
+                            AgentToolTracePill(trace)
+                        }
+                    }
+                }
                 if (!msg.imageBase64.isNullOrBlank()) {
                     Base64BitmapImage(
                         base64 = msg.imageBase64,
@@ -450,6 +626,55 @@ private fun ChatMessageBubble(
                         trackColor = HavenSurfaceElevated
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgentToolTracePill(trace: AgentToolTrace) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(HavenSurfaceElevated)
+            .border(1.dp, HavenCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .clickable { expanded = !expanded }
+            .padding(horizontal = 10.dp, vertical = 7.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Build, contentDescription = null, tint = HavenCyanBright, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = trace.tool,
+                color = HavenCyanBright,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (trace.result != null) "done" else "running…",
+                color = if (trace.result != null) HavenGreen else HavenAmber,
+                fontSize = 10.sp
+            )
+        }
+        if (expanded) {
+            if (trace.args.isNotBlank()) {
+                Text(
+                    text = "Args: ${trace.args.take(200)}",
+                    color = HavenTextMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+            if (!trace.result.isNullOrBlank()) {
+                Text(
+                    text = trace.result.take(360),
+                    color = HavenTextPrimary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
             }
         }
     }

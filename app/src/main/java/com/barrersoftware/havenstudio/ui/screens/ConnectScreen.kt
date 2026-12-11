@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.*
@@ -40,7 +41,7 @@ fun ConnectScreen(
     ui: HavenStudioUiState,
     vm: HavenViewModel
 ) {
-    var serverUrl by remember {
+    var serverUrl by remember(ui.session.serverUrl) {
         mutableStateOf(ui.session.serverUrl.ifBlank { "http://192.168.1.100:18799" })
     }
     var authTab by remember { mutableIntStateOf(0) } // 0 = Pairing Code, 1 = Credentials
@@ -51,6 +52,18 @@ fun ConnectScreen(
     var isRegisterMode by remember { mutableStateOf(false) }
     var probedConfig by remember { mutableStateOf<AuthConfig?>(null) }
     var probeStatus by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+
+    if (showQrScanner) {
+        QrScannerOverlay(
+            onQrScanned = { rawQr ->
+                showQrScanner = false
+                vm.connectWithQrPayload(rawQr)
+            },
+            onDismiss = { showQrScanner = false }
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -62,31 +75,30 @@ fun ConnectScreen(
             )
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(horizontal = 20.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
 
         // Hexagonal Emblem
         Box(
             modifier = Modifier
-                .size(68.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .background(
-                    Brush.linearGradient(listOf(HavenViolet, HavenCyan))
-                ),
+                .size(64.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(HavenViolet, HavenCyan))),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "⬡",
-                fontSize = 36.sp,
+                fontSize = 34.sp,
                 color = HavenBg,
                 fontWeight = FontWeight.Black
             )
         }
 
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(12.dp))
 
         Text(
             text = "Haven AI Studio",
@@ -95,7 +107,7 @@ fun ConnectScreen(
             color = HavenTextPrimary
         )
         Text(
-            text = "Sovereign Mobile Control Plane · LLM · Vision · Diffusion · 64-Bit HMB",
+            text = "Sovereign Mobile Control Plane · Live WS · Vision · Diffusion · HMB",
             fontSize = 12.sp,
             color = HavenTextMuted,
             textAlign = TextAlign.Center,
@@ -106,10 +118,32 @@ fun ConnectScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BadgePill("haven-server-cs", HavenVioletBright)
             BadgePill("100% Local", HavenCyanBright)
-            BadgePill("v1.0.0", HavenGreen)
+            BadgePill("v1.1.0", HavenGreen)
         }
 
-        Spacer(Modifier.height(22.dp))
+        Spacer(Modifier.height(18.dp))
+
+        // 1-Tap QR Instant Pair Card
+        Button(
+            onClick = { showQrScanner = true },
+            enabled = !ui.authBusy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = HavenCyan),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = HavenBg, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "Scan Web UI QR Code (Auto LAN + Tailscale)",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 14.sp,
+                color = HavenBg
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
 
         // Server URL Card
         Card(
@@ -126,7 +160,7 @@ fun ConnectScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        "Haven Server Address",
+                        "Manual Server Address",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = HavenTextPrimary
@@ -137,7 +171,7 @@ fun ConnectScreen(
                             vm.probeServerConfig(serverUrl) { cfg ->
                                 probedConfig = cfg
                                 if (cfg == null) {
-                                    probeStatus = "Unreachable — check IP & port 18799"
+                                    probeStatus = "Unreachable — check IP, Wi-Fi & port 18799"
                                 } else if (!cfg.requireAuth) {
                                     probeStatus = "Online · Open local mode (no auth required)"
                                 } else if (!cfg.hasUsers) {
@@ -211,7 +245,7 @@ fun ConnectScreen(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(14.dp))
 
         // Auth Card (Pairing Code vs Sign In / Register)
         Card(
@@ -253,17 +287,17 @@ fun ConnectScreen(
 
                 if (authTab == 0) {
                     Text(
-                        "Open Haven Web UI → Link Mobile Device to generate a 6-character pairing code.",
+                        "Enter the 6-character code from Haven Web UI → Connect Mobile App (or paste the QR JSON payload directly).",
                         fontSize = 12.sp,
                         color = HavenTextMuted
                     )
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = pairCode,
-                        onValueChange = { if (it.length <= 8) pairCode = it.uppercase() },
+                        onValueChange = { pairCode = it },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        label = { Text("Pairing Code") },
+                        label = { Text("Pairing Code or QR JSON") },
                         placeholder = { Text("e.g. A7K9M2") },
                         leadingIcon = { Icon(Icons.Default.QrCode2, contentDescription = null, tint = HavenCyanBright) },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
@@ -271,8 +305,15 @@ fun ConnectScreen(
                     )
                     Spacer(Modifier.height(14.dp))
                     Button(
-                        onClick = { vm.connectWithPairingCode(serverUrl, pairCode) },
-                        enabled = !ui.authBusy && serverUrl.isNotBlank() && pairCode.trim().length >= 4,
+                        onClick = {
+                            val trimmed = pairCode.trim()
+                            if (trimmed.startsWith("{")) {
+                                vm.connectWithQrPayload(trimmed)
+                            } else {
+                                vm.connectWithPairingCode(serverUrl, trimmed.uppercase())
+                            }
+                        },
+                        enabled = !ui.authBusy && pairCode.trim().length >= 4 && (pairCode.trim().startsWith("{") || serverUrl.isNotBlank()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -375,7 +416,7 @@ fun ConnectScreen(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(18.dp))
         Text(
             "Barrer Software · Official Android Companion for Haven AI Suite v2.0.4+",
             fontSize = 11.sp,

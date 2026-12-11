@@ -36,10 +36,14 @@ data class HavenStudioUiState(
     val activeTab: StudioTab = StudioTab.CHAT,
     val statusBanner: String? = null,
 
+    val wsState: WsConnectionState = WsConnectionState.DISCONNECTED,
     val companion: CompanionProfile = CompanionProfile(),
     val stackStatus: StackStatus = StackStatus(),
 
-    // Chat
+    // Chat & Synced Conversations
+    val conversations: List<ConversationSummary> = emptyList(),
+    val activeConversationId: String? = null,
+    val agentModeEnabled: Boolean = false,
     val models: List<LlmModelItem> = emptyList(),
     val selectedModelId: String = "",
     val messages: List<ChatUiMessage> = emptyList(),
@@ -75,6 +79,12 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
     val ui: StateFlow<HavenStudioUiState> = _ui.asStateFlow()
 
     private var hubPollJob: Job? = null
+    private var activeWsReplyId: String? = null
+    private val activeWsBuffer = StringBuilder()
+
+    private val wsClient = HavenWebSocketClient(viewModelScope) { event ->
+        handleWsEvent(event)
+    }
 
     init {
         val savedUrl = prefs.getString("server_url", "") ?: ""
@@ -84,8 +94,15 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         if (savedUrl.isNotBlank() && savedToken.isNotBlank()) {
             val s = UserSession(savedUrl, savedToken, savedUser, savedAdmin)
             _ui.update { it.copy(session = s, isConnected = true) }
+            wsClient.connect(s)
             refreshAll()
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        wsClient.disconnect()
+        hubPollJob?.cancel()
     }
 
     fun selectTab(tab: StudioTab) {
@@ -95,14 +112,137 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             StudioTab.MODELS -> refreshModelHub()
             StudioTab.MEMORY -> searchMemories(_ui.value.hmbQuery)
             StudioTab.STACK -> refreshStackAndCompanion()
-            StudioTab.CHAT -> if (_ui.value.models.isEmpty()) refreshModels()
+            StudioTab.CHAT -> {
+                if (_ui.value.models.isEmpty()) refreshModels()
+                refreshConversations()
+            }
         }
     }
 
     fun clearBanner() = _ui.update { it.copy(statusBanner = null) }
     private fun showBanner(msg: String) = _ui.update { it.copy(statusBanner = msg) }
 
-    // ── Onboarding / Auth ─────────────────────────────────────────────────────
+    private fun handleApiError(e: Throwable, fallback: String) {
+        if (e is HavenAuthExpiredException) {
+            expireSession(e.message ?: "Session expired — please sign in or scan QR to reconnect.")
+        } else {
+            showBanner("$fallback: ${e.message}")
+        }
+    }
+
+    private fun expireSession(reason: String) {
+        wsClient.disconnect()
+        hubPollJob?.cancel()
+        prefs.edit().remove("token").apply()
+        val prevUrl = _ui.value.session.serverUrl
+        _ui.value = HavenStudioUiState(
+            session = UserSession(serverUrl = prevUrl),
+            authError = reason
+        )
+    }
+
+    // ── WebSocket Event Stream ────────────────────────────────────────────────
+
+    private fun handleWsEvent(event: WsEvent) {
+        when (event) {
+            is WsEvent.StateChanged -> {
+                _ui.update { it.copy(wsState = event.state) }
+            }
+            is WsEvent.AuthOk -> {
+                refreshConversations()
+            }
+            is WsEvent.AuthExpired -> {
+                expireSession("Session expired or revoked — scan QR or sign in to reconnect.")
+            }
+            is WsEvent.ConversationId -> {
+                _ui.update { it.copy(activeConversationId = event.id) }
+                refreshConversations()
+            }
+            is WsEvent.Token -> {
+                val replyId = activeWsReplyId ?: return
+                activeWsBuffer.append(event.text)
+                replaceMessage(replyId, activeWsBuffer.toString(), null, true)
+            }
+            is WsEvent.AgentToolCall -> {
+                val replyId = activeWsReplyId ?: return
+                appendToolCall(replyId, AgentToolTrace(tool = event.tool, args = event.args, iteration = event.iteration))
+            }
+            is WsEvent.AgentToolResult -> {
+                val replyId = activeWsReplyId ?: return
+                attachToolResult(replyId, event.tool, event.iteration, event.result)
+            }
+            is WsEvent.Typing -> {
+                if (!event.active && activeWsReplyId != null) {
+                    val replyId = activeWsReplyId!!
+                    val finalText = activeWsBuffer.toString().ifBlank { "(empty reply)" }
+                    replaceMessage(replyId, finalText, null, false)
+                }
+            }
+            is WsEvent.Done -> {
+                val replyId = activeWsReplyId
+                if (replyId != null) {
+                    val finalText = activeWsBuffer.toString().ifBlank { "(empty reply)" }
+                    replaceMessage(replyId, finalText, null, false)
+                }
+                activeWsReplyId = null
+                activeWsBuffer.clear()
+                _ui.update { it.copy(isStreaming = false) }
+                refreshConversations()
+            }
+            is WsEvent.Warning -> {
+                if (event.message.isNotBlank()) showBanner(event.message)
+            }
+            is WsEvent.Error -> {
+                val replyId = activeWsReplyId
+                if (replyId != null) {
+                    replaceMessage(replyId, "⚠️ ${event.message}", null, false)
+                } else {
+                    showBanner("⚠️ ${event.message}")
+                }
+                activeWsReplyId = null
+                activeWsBuffer.clear()
+                _ui.update { it.copy(isStreaming = false) }
+            }
+        }
+    }
+
+    // ── Onboarding / Auth / QR Pairing ───────────────────────────────────────
+
+    fun connectWithQrPayload(rawQrText: String) {
+        val parsed = api.parseQrPayload(rawQrText)
+        if (parsed == null) {
+            _ui.update { it.copy(authError = "Not a valid Haven AI Suite pairing QR code.") }
+            return
+        }
+        viewModelScope.launch {
+            _ui.update { it.copy(authBusy = true, authError = null) }
+            val bestUrl = api.raceReachableServerUrl(parsed.ips, parsed.port)
+            if (bestUrl == null) {
+                val tried = parsed.ips.joinToString(", ") { "$it:${parsed.port}" }
+                _ui.update {
+                    it.copy(
+                        authBusy = false,
+                        authError = "Could not reach Haven Server on any QR address ($tried). Verify phone & PC share Wi-Fi or Tailscale and port ${parsed.port} is allowed."
+                    )
+                }
+                return@launch
+            }
+            api.confirmPairing(bestUrl, parsed.code)
+                .onSuccess { session ->
+                    onAuthenticated(session)
+                    showBanner("Paired via QR with $bestUrl!")
+                }
+                .onFailure { e ->
+                    _ui.update {
+                        it.copy(
+                            authBusy = false,
+                            session = it.session.copy(serverUrl = bestUrl),
+                            authError = e.message ?: "QR pairing failed"
+                        )
+                    }
+                }
+        }
+    }
 
     fun connectWithPairingCode(serverUrl: String, code: String) {
         viewModelScope.launch {
@@ -133,7 +273,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
 
     fun connectWithoutAuth(serverUrl: String) {
         val base = api.normalizeBase(serverUrl)
-        onAuthenticated(UserSession(serverUrl = base, token = "noauth", username = "Local User", isAdmin = true))
+        onAuthenticated(UserSession(serverUrl = base, token = "noauth", username = "local", isAdmin = true))
     }
 
     private fun onAuthenticated(session: UserSession) {
@@ -152,23 +292,89 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                 activeTab = StudioTab.CHAT
             )
         }
+        wsClient.connect(session)
         refreshAll()
     }
 
     fun signOut() {
+        wsClient.disconnect()
         hubPollJob?.cancel()
         prefs.edit().remove("token").apply()
         _ui.value = HavenStudioUiState(session = UserSession(serverUrl = _ui.value.session.serverUrl))
     }
 
-    // ── Data Refresh ──────────────────────────────────────────────────────────
+    fun reconnectWebSocket() {
+        val s = _ui.value.session
+        if (s.serverUrl.isNotBlank() && s.token.isNotBlank()) {
+            wsClient.connect(s)
+        }
+    }
+
+    // ── Data Refresh & Synced Conversations ──────────────────────────────────
 
     fun refreshAll() {
         refreshStackAndCompanion()
         refreshModels()
+        refreshConversations()
         refreshDiffusionLists()
         refreshModelHub()
     }
+
+    fun refreshConversations() {
+        val s = _ui.value.session
+        if (s.serverUrl.isBlank()) return
+        viewModelScope.launch {
+            api.listConversations(s)
+                .onSuccess { list -> _ui.update { it.copy(conversations = list) } }
+                .onFailure { e -> if (e is HavenAuthExpiredException) handleApiError(e, "Conversations") }
+        }
+    }
+
+    fun selectConversation(conversationId: String) {
+        val s = _ui.value.session
+        if (s.serverUrl.isBlank() || _ui.value.isStreaming) return
+        viewModelScope.launch {
+            api.getConversationMessages(s, conversationId)
+                .onSuccess { msgs ->
+                    _ui.update {
+                        it.copy(
+                            activeConversationId = conversationId,
+                            messages = msgs,
+                            pendingImageBase64 = null
+                        )
+                    }
+                }
+                .onFailure { e -> handleApiError(e, "Failed to load conversation") }
+        }
+    }
+
+    fun startNewConversation() {
+        if (_ui.value.isStreaming) return
+        _ui.update {
+            it.copy(
+                activeConversationId = null,
+                messages = emptyList(),
+                pendingImageBase64 = null
+            )
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        val s = _ui.value.session
+        viewModelScope.launch {
+            api.deleteConversation(s, conversationId)
+                .onSuccess {
+                    if (_ui.value.activeConversationId == conversationId) {
+                        _ui.update { it.copy(activeConversationId = null, messages = emptyList()) }
+                    }
+                    refreshConversations()
+                    showBanner("Deleted conversation.")
+                }
+                .onFailure { e -> handleApiError(e, "Delete failed") }
+        }
+    }
+
+    fun toggleAgentMode() = _ui.update { it.copy(agentModeEnabled = !it.agentModeEnabled) }
 
     fun refreshStackAndCompanion() {
         val s = _ui.value.session
@@ -197,9 +403,9 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setPendingImage(base64: String?) = _ui.update { it.copy(pendingImageBase64 = base64) }
 
-    fun clearChat() = _ui.update { it.copy(messages = emptyList(), pendingImageBase64 = null) }
+    fun clearChat() = startNewConversation()
 
-    // ── Chat + Inline /imagine + Multimodal Vision ────────────────────────────
+    // ── Chat (Live Synced WebSocket + SSE Fallback + /imagine + Vision) ──────
 
     fun sendMessage(rawText: String) {
         val text = rawText.trim()
@@ -207,13 +413,14 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         if (text.isBlank() && img == null) return
         if (_ui.value.isStreaming) return
 
+        val effectiveText = text.ifBlank { "Describe this image." }
         val s = _ui.value.session
-        val userMsg = ChatUiMessage(role = "user", content = text, imageBase64 = img)
+        val userMsg = ChatUiMessage(role = "user", content = effectiveText, imageBase64 = img)
         _ui.update { it.copy(messages = it.messages + userMsg, pendingImageBase64 = null, isStreaming = true) }
 
         // Native inline /imagine shortcut straight to haven-diffusion
-        if (text.startsWith("/imagine ", ignoreCase = true)) {
-            val prompt = text.substring(9).trim()
+        if (effectiveText.startsWith("/imagine ", ignoreCase = true)) {
+            val prompt = effectiveText.substring(9).trim()
             viewModelScope.launch {
                 val placeholder = ChatUiMessage(role = "assistant", content = "🎨 Generating \"$prompt\" locally via Haven Diffusion…", isStreaming = true)
                 _ui.update { it.copy(messages = it.messages + placeholder) }
@@ -222,7 +429,8 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                         replaceMessage(placeholder.id, "🎨 Generated locally via **Haven Diffusion**: *$prompt*", res.base64Png, false)
                     }
                     .onFailure { e ->
-                        replaceMessage(placeholder.id, "⚠️ Haven Diffusion error: ${e.message}", null, false)
+                        if (e is HavenAuthExpiredException) handleApiError(e, "Diffusion")
+                        else replaceMessage(placeholder.id, "⚠️ Haven Diffusion error: ${e.message}", null, false)
                     }
                 _ui.update { it.copy(isStreaming = false) }
             }
@@ -245,8 +453,29 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
 
         val replyPlaceholder = ChatUiMessage(role = "assistant", content = "", isStreaming = true)
         val historySnapshot = _ui.value.messages
+        val convId = _ui.value.activeConversationId
+        val isNewConv = convId == null
+        val agentMode = _ui.value.agentModeEnabled
+
         _ui.update { it.copy(messages = it.messages + replyPlaceholder) }
 
+        // Prefer live WebSocket (/ws/{sessionId}) for SQLite synced conversations + Agent Mode + HMB/MCP
+        if (wsClient.isReady) {
+            activeWsReplyId = replyPlaceholder.id
+            activeWsBuffer.clear()
+            val sent = wsClient.sendChat(
+                content = effectiveText,
+                model = model,
+                conversationId = convId,
+                newConversation = isNewConv,
+                agentMode = agentMode,
+                imageBase64 = img
+            )
+            if (sent) return
+            activeWsReplyId = null
+        }
+
+        // Seamless fallback to OpenAI-compatible SSE (/v1/chat/completions)
         viewModelScope.launch {
             val sb = StringBuilder()
             api.streamChatCompletion(s, model, _ui.value.companion, historySnapshot) { delta ->
@@ -255,7 +484,11 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { finalText ->
                 replaceMessage(replyPlaceholder.id, finalText.ifBlank { "(empty reply)" }, null, false)
             }.onFailure { e ->
-                replaceMessage(replyPlaceholder.id, "⚠️ ${e.message ?: "Chat request failed"}", null, false)
+                if (e is HavenAuthExpiredException) {
+                    handleApiError(e, "Chat")
+                } else {
+                    replaceMessage(replyPlaceholder.id, "⚠️ ${e.message ?: "Chat request failed"}", null, false)
+                }
             }
             _ui.update { it.copy(isStreaming = false) }
         }
@@ -272,6 +505,34 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun appendToolCall(replyId: String, trace: AgentToolTrace) {
+        _ui.update { cur ->
+            cur.copy(
+                messages = cur.messages.map { m ->
+                    if (m.id == replyId) m.copy(toolTraces = m.toolTraces + trace)
+                    else m
+                }
+            )
+        }
+    }
+
+    private fun attachToolResult(replyId: String, tool: String, iteration: Int, result: String) {
+        _ui.update { cur ->
+            cur.copy(
+                messages = cur.messages.map { m ->
+                    if (m.id != replyId) return@map m
+                    val idx = m.toolTraces.indexOfLast { it.tool == tool && it.iteration == iteration && it.result == null }
+                    val updated = if (idx >= 0) {
+                        m.toolTraces.mapIndexed { i, t -> if (i == idx) t.copy(result = result) else t }
+                    } else {
+                        m.toolTraces + AgentToolTrace(tool = tool, result = result, iteration = iteration)
+                    }
+                    m.copy(toolTraces = updated)
+                }
+            )
+        }
+    }
+
     // ── Diffusion Studio ──────────────────────────────────────────────────────
 
     fun refreshDiffusionLists() {
@@ -280,7 +541,9 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             api.getDiffusionModels(s).onSuccess { list -> _ui.update { it.copy(diffusionModels = list) } }
             api.getDiffusionLoras(s).onSuccess { list -> _ui.update { it.copy(diffusionLoras = list) } }
-            api.getDiffusionGallery(s).onSuccess { list -> _ui.update { it.copy(diffusionGallery = list) } }
+            api.getDiffusionGallery(s)
+                .onSuccess { list -> _ui.update { it.copy(diffusionGallery = list) } }
+                .onFailure { e -> if (e is HavenAuthExpiredException) handleApiError(e, "Gallery") }
         }
     }
 
@@ -308,7 +571,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                 refreshDiffusionLists()
             }.onFailure { e ->
                 _ui.update { it.copy(isGeneratingImage = false) }
-                showBanner("Generation failed: ${e.message}")
+                handleApiError(e, "Generation failed")
             }
         }
     }
@@ -378,7 +641,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             _ui.update { it.copy(hubBusy = true) }
             api.startHubDownload(_ui.value.session, starterPack = true)
                 .onSuccess { msg -> showBanner(msg); refreshModelHub(); ensureHubPolling() }
-                .onFailure { e -> showBanner("Starter Pack failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Starter Pack failed") }
             _ui.update { it.copy(hubBusy = false) }
         }
     }
@@ -387,7 +650,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             api.startHubDownload(_ui.value.session, modelId = modelId)
                 .onSuccess { msg -> showBanner(msg); refreshModelHub(); ensureHubPolling() }
-                .onFailure { e -> showBanner("Download failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Download failed") }
         }
     }
 
@@ -396,7 +659,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             api.startHubDownload(_ui.value.session, customUrl = url, category = category)
                 .onSuccess { msg -> showBanner(msg); refreshModelHub(); ensureHubPolling() }
-                .onFailure { e -> showBanner("Custom pull failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Custom pull failed") }
         }
     }
 
@@ -412,7 +675,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Hot-loading model into haven-cpp…")
             api.activateHubModel(_ui.value.session, modelId)
                 .onSuccess { msg -> showBanner(msg); refreshModels(); refreshStackAndCompanion() }
-                .onFailure { e -> showBanner("Load failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Load failed") }
         }
     }
 
@@ -420,7 +683,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             api.deleteHubModel(_ui.value.session, modelId)
                 .onSuccess { msg -> showBanner(msg); refreshModelHub(); refreshModels() }
-                .onFailure { e -> showBanner("Delete failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Delete failed") }
         }
     }
 
@@ -433,7 +696,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                 .onSuccess { list -> _ui.update { it.copy(hmbResults = list, hmbBusy = false) } }
                 .onFailure { e ->
                     _ui.update { it.copy(hmbBusy = false) }
-                    showBanner(e.message ?: "HMB vault offline")
+                    handleApiError(e, "HMB vault")
                 }
         }
     }
@@ -447,7 +710,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                     searchMemories(_ui.value.hmbQuery)
                     refreshStackAndCompanion()
                 }
-                .onFailure { e -> showBanner("HMB save failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "HMB save failed") }
         }
     }
 
@@ -460,7 +723,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                     _ui.update { it.copy(companion = saved) }
                     showBanner("Companion updated to ${saved.name}!")
                 }
-                .onFailure { e -> showBanner("Save failed: ${e.message}") }
+                .onFailure { e -> handleApiError(e, "Save failed") }
         }
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import com.barrersoftware.havenstudio.HavenStudioUiState
 import com.barrersoftware.havenstudio.HavenViewModel
 import com.barrersoftware.havenstudio.api.CompanionProfile
+import com.barrersoftware.havenstudio.api.WsConnectionState
 import com.barrersoftware.havenstudio.ui.theme.*
 
 private val CompanionPresets = listOf(
@@ -285,11 +286,37 @@ fun StackScreen(
             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Connected Server", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = HavenTextPrimary)
                 Text(ui.session.serverUrl, fontSize = 13.sp, color = HavenCyanBright)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val wsOnline = ui.wsState == WsConnectionState.CONNECTED
+                    StatusDot(online = wsOnline)
+                    Text(
+                        text = when (ui.wsState) {
+                            WsConnectionState.CONNECTED -> "WebSocket Live (SQLite sync + Agent Mode active)"
+                            WsConnectionState.CONNECTING -> "Connecting WebSocket…"
+                            WsConnectionState.RECONNECTING -> "Reconnecting WebSocket…"
+                            WsConnectionState.DISCONNECTED -> "WebSocket offline (using SSE fallback)"
+                        },
+                        fontSize = 12.sp,
+                        color = HavenTextMuted
+                    )
+                }
                 Text(
                     "Signed in as ${ui.session.username}${if (ui.session.isAdmin) " (Admin)" else ""}",
                     fontSize = 12.sp,
                     color = HavenTextMuted
                 )
+                if (ui.wsState != WsConnectionState.CONNECTED) {
+                    OutlinedButton(
+                        onClick = { vm.reconnectWebSocket() },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Reconnect Live WebSocket", fontWeight = FontWeight.Bold, color = HavenCyanBright)
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = { vm.signOut() },
