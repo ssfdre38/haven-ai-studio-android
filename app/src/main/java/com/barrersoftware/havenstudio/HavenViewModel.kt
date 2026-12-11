@@ -46,6 +46,7 @@ data class HavenStudioUiState(
     val agentModeEnabled: Boolean = false,
     val models: List<LlmModelItem> = emptyList(),
     val selectedModelId: String = "",
+    val selectedEffort: String = "high",
     val messages: List<ChatUiMessage> = emptyList(),
     val isStreaming: Boolean = false,
     val pendingImageBase64: String? = null,
@@ -91,11 +92,14 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         val savedToken = prefs.getString("token", "") ?: ""
         val savedUser = prefs.getString("username", "") ?: ""
         val savedAdmin = prefs.getBoolean("is_admin", false)
+        val savedEffort = prefs.getString("thinking_effort", "high") ?: "high"
         if (savedUrl.isNotBlank() && savedToken.isNotBlank()) {
             val s = UserSession(savedUrl, savedToken, savedUser, savedAdmin)
-            _ui.update { it.copy(session = s, isConnected = true) }
+            _ui.update { it.copy(session = s, isConnected = true, selectedEffort = savedEffort) }
             wsClient.connect(s)
             refreshAll()
+        } else {
+            _ui.update { it.copy(selectedEffort = savedEffort) }
         }
     }
 
@@ -410,7 +414,41 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun selectModel(modelId: String) = _ui.update { it.copy(selectedModelId = modelId) }
+    fun selectModel(modelId: String) {
+        _ui.update { cur ->
+            val model = cur.models.firstOrNull { it.id == modelId }
+            val nextEffort = if (model != null && model.efforts.isNotEmpty() && cur.selectedEffort !in model.efforts) {
+                when {
+                    "high" in model.efforts -> "high"
+                    "medium" in model.efforts -> "medium"
+                    else -> model.efforts.first()
+                }
+            } else cur.selectedEffort
+            cur.copy(selectedModelId = modelId, selectedEffort = nextEffort)
+        }
+    }
+
+    fun selectEffort(effort: String) {
+        prefs.edit().putString("thinking_effort", effort).apply()
+        _ui.update { it.copy(selectedEffort = effort) }
+    }
+
+    fun refreshAgyModels() {
+        viewModelScope.launch {
+            showBanner("Syncing live models from agy CLI…")
+            api.refreshAgyModels(_ui.value.session)
+                .onSuccess { msg -> showBanner(msg); refreshModels(); refreshStackAndCompanion() }
+                .onFailure { e -> handleApiError(e, "AGY sync failed") }
+        }
+    }
+
+    fun recycleAgyWorkers() {
+        viewModelScope.launch {
+            api.recycleAgyWorkers(_ui.value.session)
+                .onSuccess { msg -> showBanner(msg); refreshStackAndCompanion() }
+                .onFailure { e -> handleApiError(e, "Recycle failed") }
+        }
+    }
 
     fun setPendingImage(base64: String?) = _ui.update { it.copy(pendingImageBase64 = base64) }
 
@@ -474,13 +512,16 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         if (wsClient.isReady) {
             activeWsReplyId = replyPlaceholder.id
             activeWsBuffer.clear()
+            val selectedMeta = _ui.value.models.firstOrNull { it.id == model }
+            val effortToSend = if (selectedMeta != null && selectedMeta.efforts.isNotEmpty()) _ui.value.selectedEffort else null
             val sent = wsClient.sendChat(
                 content = effectiveText,
                 model = model,
                 conversationId = convId,
                 newConversation = isNewConv,
                 agentMode = agentMode,
-                imageBase64 = img
+                imageBase64 = img,
+                effort = effortToSend
             )
             if (sent) return
             activeWsReplyId = null

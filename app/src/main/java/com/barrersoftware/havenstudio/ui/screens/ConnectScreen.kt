@@ -118,7 +118,7 @@ fun ConnectScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BadgePill("haven-server-cs", HavenVioletBright)
             BadgePill("100% Local", HavenCyanBright)
-            BadgePill("v1.1.0", HavenGreen)
+            BadgePill("v1.1.1", HavenGreen)
         }
 
         Spacer(Modifier.height(18.dp))

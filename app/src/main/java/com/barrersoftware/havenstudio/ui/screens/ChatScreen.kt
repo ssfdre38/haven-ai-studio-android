@@ -63,7 +63,11 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
     var modelMenuOpen by remember { mutableStateOf(false) }
+    var effortMenuOpen by remember { mutableStateOf(false) }
     var showConversationsSheet by remember { mutableStateOf(false) }
+    val selectedModelMeta = remember(ui.models, ui.selectedModelId) {
+        ui.models.firstOrNull { it.id == ui.selectedModelId }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -272,59 +276,109 @@ fun ChatScreen(
                         )
                     }
 
-                    Box {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable { modelMenuOpen = true }
-                                .padding(vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = ui.selectedModelId.ifBlank { "No model loaded — tap Models" },
-                                fontSize = 11.sp,
-                                color = HavenCyanBright,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 185.dp)
-                            )
-                            Icon(
-                                Icons.Default.ArrowDropDown,
-                                contentDescription = "Select model",
-                                tint = HavenCyanBright,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = modelMenuOpen,
-                            onDismissRequest = { modelMenuOpen = false },
-                            containerColor = HavenSurfaceElevated
-                        ) {
-                            if (ui.models.isEmpty()) {
-                                DropdownMenuItem(
-                                    text = { Text("Open Sovereign Model Hub…", color = HavenCyanBright) },
-                                    onClick = {
-                                        modelMenuOpen = false
-                                        vm.selectTab(StudioTab.MODELS)
-                                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { modelMenuOpen = true }
+                                    .padding(vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = selectedModelMeta?.name ?: ui.selectedModelId.ifBlank { "No model loaded — tap Models" },
+                                    fontSize = 11.sp,
+                                    color = HavenCyanBright,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = if (selectedModelMeta?.efforts?.isNotEmpty() == true) 135.dp else 185.dp)
                                 )
-                            } else {
-                                ui.models.forEach { m ->
+                                Icon(
+                                    Icons.Default.ArrowDropDown,
+                                    contentDescription = "Select model",
+                                    tint = HavenCyanBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = modelMenuOpen,
+                                onDismissRequest = { modelMenuOpen = false },
+                                containerColor = HavenSurfaceElevated
+                            ) {
+                                if (ui.models.isEmpty()) {
                                     DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(m.name, color = HavenTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                                if (m.backendName.isNotBlank()) {
-                                                    Text(m.backendName, color = HavenTextMuted, fontSize = 11.sp)
-                                                }
-                                            }
-                                        },
+                                        text = { Text("Open Sovereign Model Hub…", color = HavenCyanBright) },
                                         onClick = {
-                                            vm.selectModel(m.id)
                                             modelMenuOpen = false
+                                            vm.selectTab(StudioTab.MODELS)
                                         }
                                     )
+                                } else {
+                                    ui.models.forEach { m ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(m.name, color = HavenTextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                                    val sub = buildList {
+                                                        if (m.backendName.isNotBlank()) add(m.backendName)
+                                                        if (m.efforts.isNotEmpty()) add("Thinking: ${m.efforts.joinToString("/")}")
+                                                    }.joinToString(" · ")
+                                                    if (sub.isNotBlank()) {
+                                                        Text(sub, color = HavenTextMuted, fontSize = 11.sp)
+                                                    }
+                                                }
+                                            },
+                                            onClick = {
+                                                vm.selectModel(m.id)
+                                                modelMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedModelMeta != null && selectedModelMeta.efforts.isNotEmpty()) {
+                            Box {
+                                val effShort = when (ui.selectedEffort.lowercase()) {
+                                    "medium" -> "Med"
+                                    "xhigh" -> "XHigh"
+                                    else -> ui.selectedEffort.replaceFirstChar { it.uppercase() }
+                                }
+                                BadgePill(
+                                    text = "🧠 $effShort",
+                                    accent = HavenVioletBright,
+                                    modifier = Modifier.clickable { effortMenuOpen = true }
+                                )
+                                DropdownMenu(
+                                    expanded = effortMenuOpen,
+                                    onDismissRequest = { effortMenuOpen = false },
+                                    containerColor = HavenSurfaceElevated
+                                ) {
+                                    selectedModelMeta.efforts.forEach { eff ->
+                                        val lbl = when (eff.lowercase()) {
+                                            "xhigh" -> "XHigh"
+                                            else -> eff.replaceFirstChar { it.uppercase() }
+                                        }
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    "🧠 Thinking: $lbl",
+                                                    color = if (eff == ui.selectedEffort) HavenCyanBright else HavenTextPrimary,
+                                                    fontWeight = if (eff == ui.selectedEffort) FontWeight.Bold else FontWeight.Normal,
+                                                    fontSize = 13.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                vm.selectEffort(eff)
+                                                effortMenuOpen = false
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

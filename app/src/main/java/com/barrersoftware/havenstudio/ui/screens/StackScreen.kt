@@ -143,6 +143,38 @@ fun StackScreen(
                     online = st.hmbOnline,
                     detail = "${st.hmbTotalMemories} anchors · ${formatBytes(st.hmbBinaryBytes)}"
                 )
+                HorizontalDivider(color = HavenBorder)
+                EngineRow(
+                    title = "⚡ Antigravity CLI (agy)",
+                    subtitle = if (st.agyDetected)
+                        "mode=${st.agyPermissionMode} · ${st.agyActiveWorkers} warm worker(s) · sync ${st.agySyncIntervalMin}m"
+                    else "Optional — dormant when agy CLI is not installed on host",
+                    online = st.agyActive,
+                    detail = if (st.agyActive) "${st.agyModelCount} models (${st.agyRawModelCount}v)" else if (st.agyDetected) "Paused" else "Dormant"
+                )
+                if (st.agyDetected && ui.session.isAdmin) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { vm.refreshAgyModels() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp)
+                        ) {
+                            Text("↻ Sync AGY Models", fontSize = 12.sp, color = HavenCyanBright)
+                        }
+                        OutlinedButton(
+                            onClick = { vm.recycleAgyWorkers() },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(vertical = 6.dp)
+                        ) {
+                            Text("♻ Recycle Workers", fontSize = 12.sp, color = HavenAmber)
+                        }
+                    }
+                }
             }
         }
 

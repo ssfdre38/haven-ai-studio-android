@@ -197,7 +197,8 @@ class HavenWebSocketClient(
         conversationId: String?,
         newConversation: Boolean,
         agentMode: Boolean,
-        imageBase64: String?
+        imageBase64: String?,
+        effort: String? = null
     ): Boolean {
         val ws = socket ?: return false
         if (!authenticated.get()) return false
@@ -205,6 +206,9 @@ class HavenWebSocketClient(
             .put("content", content)
             .put("model", model)
             .put("agent_mode", agentMode)
+        if (!effort.isNullOrBlank()) {
+            payload.put("effort", effort)
+        }
         if (newConversation) {
             payload.put("new_conversation", true)
         } else if (!conversationId.isNullOrBlank()) {

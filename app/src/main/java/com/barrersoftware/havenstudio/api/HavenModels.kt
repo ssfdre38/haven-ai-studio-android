@@ -53,7 +53,7 @@ data class CompanionProfile(
 )
 
 data class StackStatus(
-    val controlPlaneVersion: String = "2.0.4",
+    val controlPlaneVersion: String = "2.0.5",
     val llmOnline: Boolean = false,
     val llmEngine: String = "haven-cpp",
     val llmUrl: String = "",
@@ -65,13 +65,21 @@ data class StackStatus(
     val diffusionLoraCount: Int = 0,
     val hmbOnline: Boolean = false,
     val hmbTotalMemories: Int = 0,
-    val hmbBinaryBytes: Long = 0L
+    val hmbBinaryBytes: Long = 0L,
+    val agyDetected: Boolean = false,
+    val agyActive: Boolean = false,
+    val agyPermissionMode: String = "sandbox",
+    val agyModelCount: Int = 0,
+    val agyRawModelCount: Int = 0,
+    val agyActiveWorkers: Int = 0,
+    val agySyncIntervalMin: Int = 30
 )
 
 data class LlmModelItem(
     val id: String,
     val name: String,
-    val backendName: String = ""
+    val backendName: String = "",
+    val efforts: List<String> = emptyList()
 )
 
 data class ChatUiMessage(

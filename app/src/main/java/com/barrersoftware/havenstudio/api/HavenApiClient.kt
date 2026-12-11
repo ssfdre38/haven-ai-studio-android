@@ -392,8 +392,9 @@ class HavenApiClient {
                     val diff = j.optJSONObject("diffusion")
                     val hmb = j.optJSONObject("hmb")
                     val hmbStats = hmb?.optJSONObject("stats")
+                    val agy = j.optJSONObject("agy")
                     StackStatus(
-                        controlPlaneVersion = cp?.optString("version", "2.0.4") ?: "2.0.4",
+                        controlPlaneVersion = cp?.optString("version", "2.0.5") ?: "2.0.5",
                         llmOnline = llm?.optBoolean("online", false) ?: false,
                         llmEngine = llm?.optString("engine", "haven-cpp") ?: "haven-cpp",
                         llmUrl = llm?.optString("url", "") ?: "",
@@ -405,7 +406,14 @@ class HavenApiClient {
                         diffusionLoraCount = diff?.optInt("lora_count", 0) ?: 0,
                         hmbOnline = hmb?.optBoolean("online", false) ?: false,
                         hmbTotalMemories = hmbStats?.optInt("total_memories", 0) ?: 0,
-                        hmbBinaryBytes = hmbStats?.optLong("binary_hmb_bytes", 0L) ?: 0L
+                        hmbBinaryBytes = hmbStats?.optLong("binary_hmb_bytes", 0L) ?: 0L,
+                        agyDetected = agy?.optBoolean("detected", false) ?: false,
+                        agyActive = agy?.optBoolean("active", false) ?: false,
+                        agyPermissionMode = agy?.optString("permission_mode", "sandbox") ?: "sandbox",
+                        agyModelCount = agy?.optInt("model_count", 0) ?: 0,
+                        agyRawModelCount = agy?.optInt("raw_model_count", 0) ?: 0,
+                        agyActiveWorkers = agy?.optInt("active_workers", 0) ?: 0,
+                        agySyncIntervalMin = agy?.optInt("sync_interval_minutes", 30) ?: 30
                     )
                 }
             }
@@ -432,7 +440,14 @@ class HavenApiClient {
                             val id = el.optString("id").ifBlank { el.optString("name") }
                             val name = el.optString("name").ifBlank { id }
                             val backend = el.optString("backend_name", "")
-                            if (id.isNotBlank()) list.add(LlmModelItem(id, name, backend))
+                            val efforts = buildList {
+                                el.optJSONArray("efforts")?.let { ea ->
+                                    for (j in 0 until ea.length()) {
+                                        ea.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                                    }
+                                }
+                            }
+                            if (id.isNotBlank()) list.add(LlmModelItem(id, name, backend, efforts))
                         } else if (el is String && el.isNotBlank()) {
                             list.add(LlmModelItem(el, el))
                         }
@@ -851,6 +866,44 @@ class HavenApiClient {
                 checkAuthFailure(resp)
                 if (!resp.isSuccessful) error("HMB save failed (HTTP ${resp.code})")
                 "Committed [$category] anchor to shared 64-bit HMB vault."
+            }
+        }
+    }
+
+    // ── Antigravity CLI (AGY) Subsystem Controls ──────────────────────────────
+
+    suspend fun refreshAgyModels(session: UserSession): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/agy/refresh-models")
+                .withAuth(session.token)
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
+                val raw = resp.body?.string() ?: "{}"
+                val j = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
+                val count = j?.optInt("count", 0) ?: 0
+                "Synced $count live AGY model variant(s)!"
+            }
+        }
+    }
+
+    suspend fun recycleAgyWorkers(session: UserSession): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/agy/workers/recycle")
+                .withAuth(session.token)
+                .post("{}".toRequestBody(jsonMediaType))
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
+                val raw = resp.body?.string() ?: "{}"
+                val j = runCatching { JSONObject(raw) }.getOrNull()
+                if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
+                val rec = j?.optInt("recycled", 0) ?: 0
+                "Recycled $rec warm AGY worker(s)."
             }
         }
     }
