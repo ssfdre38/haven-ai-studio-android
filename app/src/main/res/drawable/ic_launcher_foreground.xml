@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer luminous hexagon frame -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#06B6D4"
+        android:strokeWidth="3.5"
+        android:pathData="M54,22 L81,37.5 L81,70.5 L54,86 L27,70.5 L27,37.5 Z" />
+    <!-- Crisp geometric H monolith -->
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M39,37 L47,37 L47,50 L61,50 L61,37 L69,37 L69,71 L61,71 L61,58 L47,58 L47,71 L39,71 Z" />
+    <!-- Sovereign cyan spark dot -->
+    <path
+        android:fillColor="#67E8F9"
+        android:pathData="M54,29 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+</vector>
