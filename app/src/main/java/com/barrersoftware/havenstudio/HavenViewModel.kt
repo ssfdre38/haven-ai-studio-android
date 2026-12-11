@@ -192,6 +192,17 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             is WsEvent.Warning -> {
                 if (event.message.isNotBlank()) showBanner(event.message)
             }
+            is WsEvent.ModelsUpdated -> {
+                refreshModels()
+                refreshStackAndCompanion()
+                val parts = buildList {
+                    if (event.addedCount > 0) add("+${event.addedCount} new")
+                    if (event.removedCount > 0) add("-${event.removedCount} discontinued")
+                }
+                if (parts.isNotEmpty()) {
+                    showBanner("⚡ AGY models synced (${parts.joinToString(", ")})")
+                }
+            }
             is WsEvent.Error -> {
                 val replyId = activeWsReplyId
                 if (replyId != null) {

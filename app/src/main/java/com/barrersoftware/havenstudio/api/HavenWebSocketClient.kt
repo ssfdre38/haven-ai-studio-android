@@ -28,6 +28,7 @@ sealed class WsEvent {
     data class AgentToolResult(val tool: String, val result: String, val iteration: Int) : WsEvent()
     data object Done : WsEvent()
     data class Warning(val message: String) : WsEvent()
+    data class ModelsUpdated(val addedCount: Int, val removedCount: Int) : WsEvent()
     data class Error(val message: String) : WsEvent()
 }
 
@@ -139,6 +140,11 @@ class HavenWebSocketClient(
                         }
                         "done" -> onEvent(WsEvent.Done)
                         "warning" -> onEvent(WsEvent.Warning(j.optString("content", "")))
+                        "models_updated" -> {
+                            val added = j.optJSONArray("added")?.length() ?: 0
+                            val removed = j.optJSONArray("removed")?.length() ?: 0
+                            onEvent(WsEvent.ModelsUpdated(added, removed))
+                        }
                         "error" -> onEvent(WsEvent.Error(j.optString("content", "Server error")))
                     }
                 }
