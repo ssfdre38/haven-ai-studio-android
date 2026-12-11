@@ -107,7 +107,7 @@ fun ConnectScreen(
             color = HavenTextPrimary
         )
         Text(
-            text = "Sovereign Mobile Control Plane · Live WS · Vision · Diffusion · HMB",
+            text = "Sovereign Mobile Control Plane · Live WS · Voice · Mesh · Diffusion · HMB",
             fontSize = 12.sp,
             color = HavenTextMuted,
             textAlign = TextAlign.Center,
@@ -118,7 +118,7 @@ fun ConnectScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BadgePill("haven-server-cs", HavenVioletBright)
             BadgePill("100% Local", HavenCyanBright)
-            BadgePill("v1.1.1", HavenGreen)
+            BadgePill("v1.2.0", HavenGreen)
         }
 
         Spacer(Modifier.height(18.dp))
@@ -136,7 +136,7 @@ fun ConnectScreen(
             Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = HavenBg, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
             Text(
-                "Scan Web UI QR Code (Auto LAN + Tailscale)",
+                "Scan Web UI QR Code (Auto LAN + Mesh VPN)",
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = 14.sp,
                 color = HavenBg
@@ -179,7 +179,8 @@ fun ConnectScreen(
                                     authTab = 1
                                     probeStatus = "Fresh server · Create first Admin account"
                                 } else {
-                                    probeStatus = "Online · Haven AI Suite ready"
+                                    val verTag = if (cfg.version.isNotBlank()) " v${cfg.version}" else ""
+                                    probeStatus = "Online · Haven AI Suite$verTag ready"
                                 }
                             }
                         },
@@ -218,7 +219,7 @@ fun ConnectScreen(
                     )
                     AssistChip(
                         onClick = { serverUrl = "http://100.64.0.1:18799" },
-                        label = { Text("Tailscale", fontSize = 11.sp) }
+                        label = { Text("Mesh VPN (100.x)", fontSize = 11.sp) }
                     )
                 }
 

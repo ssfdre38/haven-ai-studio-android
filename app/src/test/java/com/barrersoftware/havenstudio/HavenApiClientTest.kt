@@ -29,6 +29,20 @@ class HavenApiClientTest {
     }
 
     @Test
+    fun parseQrPayload_parsesMeshFqdnAndMultiIpServerPayload() {
+        val api = HavenApiClient()
+        val json = """{"ips":["100.95.198.162","192.168.1.42","169.254.71.125"],"port":18799,"code":"a7k9m2","username":"daniel","mesh_provider":"netbird","mesh_fqdn":"ns1003135.mesh.barrer.net"}"""
+        val parsed = api.parseQrPayload(json)
+        assertNotNull(parsed)
+        assertEquals(listOf("ns1003135.mesh.barrer.net", "100.95.198.162", "192.168.1.42"), parsed!!.ips)
+        assertEquals("netbird", parsed.meshProvider)
+        assertEquals("ns1003135.mesh.barrer.net", parsed.meshFqdn)
+        assertEquals(18799, parsed.port)
+        assertEquals("A7K9M2", parsed.code)
+        assertEquals("daniel", parsed.username)
+    }
+
+    @Test
     fun parseQrPayload_rejectsInvalidText() {
         val api = HavenApiClient()
         assertNull(api.parseQrPayload("not json at all"))

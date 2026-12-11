@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.*
@@ -71,8 +73,13 @@ fun StackScreen(
     var personality by remember(ui.companion) { mutableStateOf(ui.companion.personality) }
     var traitsText by remember(ui.companion) { mutableStateOf(ui.companion.traits.joinToString(", ")) }
     var systemPrompt by remember(ui.companion) { mutableStateOf(ui.companion.systemPrompt) }
+    var reminderMsg by remember { mutableStateOf("") }
+    var reminderMins by remember { mutableStateOf("15") }
 
     val st = ui.stackStatus
+    val mesh = ui.meshSummary
+    val grid = ui.gridSummary
+    val voice = ui.voiceStatus
 
     Column(
         modifier = Modifier
@@ -172,6 +179,114 @@ fun StackScreen(
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
                             Text("♻ Recycle Workers", fontSize = 12.sp, color = HavenAmber)
+                        }
+                    }
+                }
+                HorizontalDivider(color = HavenBorder)
+                EngineRow(
+                    title = "🎙️ Local Voice (TTS / STT)",
+                    subtitle = "TTS: ${voice.ttsEngine} · STT: ${voice.sttEngine}",
+                    online = voice.ttsAvailable || voice.sttAvailable,
+                    detail = buildList {
+                        if (voice.ttsAvailable) add("TTS")
+                        if (voice.sttAvailable) add("STT")
+                    }.joinToString(" + ").ifBlank { "Offline" }
+                )
+                if (ui.session.isAdmin) {
+                    HorizontalDivider(color = HavenBorder)
+                    EngineRow(
+                        title = "🌐 Mesh VPN (${mesh.displayName})",
+                        subtitle = if (mesh.active)
+                            "${mesh.fqdn.ifBlank { mesh.ip }} · ${mesh.peersCount} peer(s)${if (mesh.meshOnly) " · Locked" else ""}"
+                        else "Supports NetBird, Tailscale, ZeroTier & WireGuard",
+                        online = mesh.active,
+                        detail = if (mesh.active) mesh.ip else "Inactive"
+                    )
+                    HorizontalDivider(color = HavenBorder)
+                    EngineRow(
+                        title = "🖥️ Compute Grid v2",
+                        subtitle = if (grid.onlineCount > 0)
+                            "${grid.totalCpuCores}C · ${String.format("%.1f", grid.totalRamGb)} GB RAM · ${grid.gpuNodes} GPU(s) · ${grid.totalModels} models"
+                        else "${grid.registeredCount} registered worker(s)",
+                        online = grid.onlineCount > 0,
+                        detail = "${grid.onlineCount} online"
+                    )
+                }
+            }
+        }
+
+        // Proactive Reminders Card
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, HavenBorder, RoundedCornerShape(16.dp)),
+            colors = CardDefaults.cardColors(containerColor = HavenSurface),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "⏰ Proactive Reminders (${ui.reminders.size})",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = HavenTextPrimary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = reminderMins,
+                        onValueChange = { reminderMins = it.filter { c -> c.isDigit() }.take(4) },
+                        modifier = Modifier.width(74.dp),
+                        singleLine = true,
+                        label = { Text("Min", fontSize = 11.sp) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    OutlinedTextField(
+                        value = reminderMsg,
+                        onValueChange = { reminderMsg = it },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        label = { Text("Reminder message", fontSize = 11.sp) },
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    FilledIconButton(
+                        onClick = {
+                            val mins = reminderMins.toIntOrNull()?.coerceAtLeast(1) ?: 15
+                            val txt = reminderMsg.trim()
+                            if (txt.isNotBlank()) {
+                                reminderMsg = ""
+                                vm.createReminder(mins, txt)
+                            }
+                        },
+                        colors = IconButtonDefaults.filledIconButtonColors(containerColor = HavenViolet)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add reminder", tint = Color.White)
+                    }
+                }
+                if (ui.reminders.isEmpty()) {
+                    Text(
+                        "No pending reminders — add one above or type /remind in Chat.",
+                        fontSize = 12.sp,
+                        color = HavenTextMuted
+                    )
+                } else {
+                    ui.reminders.forEach { rem ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(HavenSurfaceElevated, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(rem.message, fontSize = 13.sp, color = HavenTextPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("Due: ${rem.dueAtUtc} (${rem.status})", fontSize = 11.sp, color = HavenTextMuted)
+                            }
+                            IconButton(onClick = { vm.deleteReminder(rem.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete reminder", tint = HavenRed, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }

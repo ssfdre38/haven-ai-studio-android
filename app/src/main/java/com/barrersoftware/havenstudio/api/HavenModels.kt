@@ -13,7 +13,8 @@ enum class WsConnectionState {
 data class AuthConfig(
     val requireAuth: Boolean = true,
     val allowRegistration: Boolean = true,
-    val hasUsers: Boolean = true
+    val hasUsers: Boolean = true,
+    val version: String = ""
 )
 
 data class UserSession(
@@ -27,7 +28,9 @@ data class QrPairingPayload(
     val ips: List<String>,
     val port: Int,
     val code: String,
-    val username: String = ""
+    val username: String = "",
+    val meshProvider: String = "",
+    val meshFqdn: String = ""
 )
 
 data class ConversationSummary(
@@ -79,7 +82,8 @@ data class LlmModelItem(
     val id: String,
     val name: String,
     val backendName: String = "",
-    val efforts: List<String> = emptyList()
+    val efforts: List<String> = emptyList(),
+    val backendType: String = ""
 )
 
 data class ChatUiMessage(
@@ -157,4 +161,40 @@ data class GeneratedImageResult(
     val prompt: String,
     val base64Png: String,
     val galleryUrl: String = ""
+)
+
+data class VoiceStatus(
+    val ttsAvailable: Boolean = false,
+    val ttsEngine: String = "none",
+    val sttAvailable: Boolean = false,
+    val sttEngine: String = "none"
+)
+
+data class MeshSummary(
+    val active: Boolean = false,
+    val provider: String = "none",
+    val displayName: String = "None",
+    val ip: String = "",
+    val fqdn: String = "",
+    val peersCount: Int = 0,
+    val meshOnly: Boolean = false
+)
+
+data class GridSummary(
+    val onlineCount: Int = 0,
+    val registeredCount: Int = 0,
+    val totalCpuCores: Int = 0,
+    val totalRamGb: Double = 0.0,
+    val gpuNodes: Int = 0,
+    val totalVramGb: Double = 0.0,
+    val totalModels: Int = 0,
+    val activeJobs: Int = 0
+)
+
+data class ReminderItem(
+    val id: Int,
+    val message: String,
+    val dueAtUtc: String,
+    val intervalSeconds: Int = 0,
+    val status: String = "pending"
 )

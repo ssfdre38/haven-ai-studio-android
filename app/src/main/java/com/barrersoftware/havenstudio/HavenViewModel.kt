@@ -3,9 +3,11 @@ package com.barrersoftware.havenstudio
 import android.app.Application
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaPlayer
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.barrersoftware.havenstudio.api.*
@@ -68,7 +70,15 @@ data class HavenStudioUiState(
     // 64-Bit HMB Memory
     val hmbQuery: String = "",
     val hmbResults: List<HmbMemoryEntry> = emptyList(),
-    val hmbBusy: Boolean = false
+    val hmbBusy: Boolean = false,
+
+    // v1.2.0: Voice, Mesh VPN, Compute Grid & Proactive Reminders
+    val voiceStatus: VoiceStatus = VoiceStatus(),
+    val speakingMessageId: String? = null,
+    val isTranscribingVoice: Boolean = false,
+    val meshSummary: MeshSummary = MeshSummary(),
+    val gridSummary: GridSummary = GridSummary(),
+    val reminders: List<ReminderItem> = emptyList()
 )
 
 class HavenViewModel(application: Application) : AndroidViewModel(application) {
@@ -82,6 +92,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
     private var hubPollJob: Job? = null
     private var activeWsReplyId: String? = null
     private val activeWsBuffer = StringBuilder()
+    private var mediaPlayer: MediaPlayer? = null
 
     private val wsClient = HavenWebSocketClient(viewModelScope) { event ->
         handleWsEvent(event)
@@ -107,6 +118,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         wsClient.disconnect()
         hubPollJob?.cancel()
+        stopAudioPlayback()
     }
 
     fun selectTab(tab: StudioTab) {
@@ -237,7 +249,7 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                 _ui.update {
                     it.copy(
                         authBusy = false,
-                        authError = "Could not reach Haven Server on any QR address ($tried). Verify phone & PC share Wi-Fi or Tailscale and port ${parsed.port} is allowed."
+                        authError = "Could not reach Haven Server on any QR address ($tried). Verify phone & PC share Wi-Fi or Mesh VPN (NetBird/Tailscale/ZeroTier/WireGuard) and port ${parsed.port} is allowed."
                     )
                 }
                 return@launch
@@ -245,7 +257,8 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
             api.confirmPairing(bestUrl, parsed.code)
                 .onSuccess { session ->
                     onAuthenticated(session)
-                    showBanner("Paired via QR with $bestUrl!")
+                    val meshTag = if (parsed.meshProvider.isNotBlank()) " via ${parsed.meshProvider.uppercase()}" else ""
+                    showBanner("Paired$meshTag with $bestUrl!")
                 }
                 .onFailure { e ->
                     _ui.update {
@@ -397,6 +410,12 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             api.getCompanion(s).onSuccess { c -> _ui.update { it.copy(companion = c) } }
             api.getStackStatus(s).onSuccess { st -> _ui.update { it.copy(stackStatus = st) } }
+            api.getVoiceStatus(s).onSuccess { vs -> _ui.update { it.copy(voiceStatus = vs) } }
+            api.listReminders(s).onSuccess { rem -> _ui.update { it.copy(reminders = rem) } }
+            if (s.isAdmin) {
+                api.getMeshSummary(s).onSuccess { ms -> _ui.update { it.copy(meshSummary = ms) } }
+                api.getGridSummary(s).onSuccess { gs -> _ui.update { it.copy(gridSummary = gs) } }
+            }
         }
     }
 
@@ -776,6 +795,107 @@ class HavenViewModel(application: Application) : AndroidViewModel(application) {
                     showBanner("Companion updated to ${saved.name}!")
                 }
                 .onFailure { e -> handleApiError(e, "Save failed") }
+        }
+    }
+
+    // ── Voice TTS & STT ───────────────────────────────────────────────────────
+
+    fun stopAudioPlayback() {
+        runCatching {
+            mediaPlayer?.stop()
+            mediaPlayer?.release()
+        }
+        mediaPlayer = null
+        _ui.update { it.copy(speakingMessageId = null) }
+    }
+
+    fun speakMessage(messageId: String, text: String) {
+        if (_ui.value.speakingMessageId == messageId) {
+            stopAudioPlayback()
+            return
+        }
+        if (text.isBlank()) return
+        stopAudioPlayback()
+        _ui.update { it.copy(speakingMessageId = messageId) }
+        viewModelScope.launch {
+            api.synthesizeSpeechWav(_ui.value.session, text)
+                .onSuccess { wavBytes ->
+                    val cacheFile = File(getApplication<Application>().cacheDir, "haven_tts_playback.wav")
+                    withContext(Dispatchers.IO) { cacheFile.writeBytes(wavBytes) }
+                    runCatching {
+                        val mp = MediaPlayer().apply {
+                            setDataSource(cacheFile.absolutePath)
+                            setOnCompletionListener {
+                                stopAudioPlayback()
+                            }
+                            setOnErrorListener { _, _, _ ->
+                                stopAudioPlayback()
+                                true
+                            }
+                            prepare()
+                            start()
+                        }
+                        mediaPlayer = mp
+                    }.onFailure { err ->
+                        stopAudioPlayback()
+                        showBanner("Audio playback error: ${err.message}")
+                    }
+                }
+                .onFailure { e ->
+                    stopAudioPlayback()
+                    handleApiError(e, "TTS")
+                }
+        }
+    }
+
+    fun transcribeVoiceBytes(bytes: ByteArray, mimeType: String = "audio/mp4", onResult: (String) -> Unit) {
+        if (bytes.isEmpty()) return
+        _ui.update { it.copy(isTranscribingVoice = true) }
+        viewModelScope.launch {
+            val b64 = withContext(Dispatchers.IO) { Base64.encodeToString(bytes, Base64.NO_WRAP) }
+            api.transcribeAudioBase64(_ui.value.session, b64, mimeType)
+                .onSuccess { text ->
+                    _ui.update { it.copy(isTranscribingVoice = false) }
+                    if (text.isNotBlank()) onResult(text)
+                    else showBanner("No speech detected.")
+                }
+                .onFailure { e ->
+                    _ui.update { it.copy(isTranscribingVoice = false) }
+                    handleApiError(e, "Voice STT")
+                }
+        }
+    }
+
+    // ── Proactive Reminders ───────────────────────────────────────────────────
+
+    fun refreshReminders() {
+        val s = _ui.value.session
+        if (s.serverUrl.isBlank()) return
+        viewModelScope.launch {
+            api.listReminders(s).onSuccess { list -> _ui.update { it.copy(reminders = list) } }
+        }
+    }
+
+    fun createReminder(delayMinutes: Int, message: String) {
+        if (message.isBlank()) return
+        viewModelScope.launch {
+            api.createReminder(_ui.value.session, delayMinutes, message)
+                .onSuccess { msg ->
+                    showBanner("⏰ $msg")
+                    refreshReminders()
+                }
+                .onFailure { e -> handleApiError(e, "Reminder failed") }
+        }
+    }
+
+    fun deleteReminder(id: Int) {
+        viewModelScope.launch {
+            api.deleteReminder(_ui.value.session, id)
+                .onSuccess {
+                    showBanner("Reminder deleted.")
+                    refreshReminders()
+                }
+                .onFailure { e -> handleApiError(e, "Delete failed") }
         }
     }
 }

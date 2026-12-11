@@ -74,10 +74,13 @@ class HavenApiClient {
             if (code.length < 4) return null
             val port = j.optInt("port", 18799)
             val username = j.optString("username", "")
+            val meshProvider = j.optString("mesh_provider", "").trim()
+            val meshFqdn = j.optString("mesh_fqdn", "").trim()
             val ips = mutableListOf<String>()
+            if (meshFqdn.isNotBlank()) ips.add(meshFqdn)
             j.optJSONArray("ips")?.let { arr ->
                 for (i in 0 until arr.length()) {
-                    arr.optString(i).trim().takeIf { it.isNotBlank() }?.let { ips.add(it) }
+                    arr.optString(i).trim().takeIf { it.isNotBlank() && !it.startsWith("169.254.") }?.let { ips.add(it) }
                 }
             }
             val singleIp = j.optString("ip", "").trim()
@@ -85,7 +88,14 @@ class HavenApiClient {
             val singleHost = j.optString("host", "").trim()
             if (singleHost.isNotBlank() && singleHost !in ips) ips.add(singleHost)
             if (ips.isEmpty()) return null
-            QrPairingPayload(ips = ips.distinct(), port = port, code = code, username = username)
+            QrPairingPayload(
+                ips = ips.distinct(),
+                port = port,
+                code = code,
+                username = username,
+                meshProvider = meshProvider,
+                meshFqdn = meshFqdn
+            )
         }.getOrNull()
     }
 
@@ -146,7 +156,8 @@ class HavenApiClient {
                 AuthConfig(
                     requireAuth = j.optBoolean("require_auth", true),
                     allowRegistration = j.optBoolean("allow_registration", true),
-                    hasUsers = j.optBoolean("has_users", true)
+                    hasUsers = j.optBoolean("has_users", true),
+                    version = j.optString("version", "")
                 )
             }
         }
@@ -440,6 +451,7 @@ class HavenApiClient {
                             val id = el.optString("id").ifBlank { el.optString("name") }
                             val name = el.optString("name").ifBlank { id }
                             val backend = el.optString("backend_name", "")
+                            val backendType = el.optString("backend_type", "")
                             val efforts = buildList {
                                 el.optJSONArray("efforts")?.let { ea ->
                                     for (j in 0 until ea.length()) {
@@ -447,7 +459,7 @@ class HavenApiClient {
                                     }
                                 }
                             }
-                            if (id.isNotBlank()) list.add(LlmModelItem(id, name, backend, efforts))
+                            if (id.isNotBlank()) list.add(LlmModelItem(id, name, backend, efforts, backendType))
                         } else if (el is String && el.isNotBlank()) {
                             list.add(LlmModelItem(el, el))
                         }
@@ -904,6 +916,189 @@ class HavenApiClient {
                 if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
                 val rec = j?.optInt("recycled", 0) ?: 0
                 "Recycled $rec warm AGY worker(s)."
+            }
+        }
+    }
+
+    // ── Voice STT & TTS (/api/voice/*) ───────────────────────────────────────
+
+    suspend fun getVoiceStatus(session: UserSession): Result<VoiceStatus> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/voice/status")
+                .withAuth(session.token)
+                .get()
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                VoiceStatus(
+                    ttsAvailable = j.optBoolean("tts_available", false),
+                    ttsEngine = j.optString("tts_engine", "none"),
+                    sttAvailable = j.optBoolean("stt_available", false),
+                    sttEngine = j.optString("stt_engine", "none")
+                )
+            }
+        }
+    }
+
+    suspend fun synthesizeSpeechWav(session: UserSession, text: String): Result<ByteArray> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject()
+                    .put("text", text.take(2000))
+                    .put("format", "wav")
+                    .toString()
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/voice/speak")
+                    .withAuth(session.token)
+                    .post(body.toRequestBody(jsonMediaType))
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    if (!resp.isSuccessful) error("TTS unavailable (HTTP ${resp.code})")
+                    resp.body?.bytes() ?: error("Empty audio response")
+                }
+            }
+        }
+
+    suspend fun transcribeAudioBase64(session: UserSession, audioBase64: String, mimeType: String = "audio/mp4"): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject()
+                    .put("audio_base64", audioBase64)
+                    .put("mime_type", mimeType)
+                    .toString()
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/voice/transcribe")
+                    .withAuth(session.token)
+                    .post(body.toRequestBody(jsonMediaType))
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    val raw = resp.body?.string() ?: "{}"
+                    val j = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "STT unavailable (HTTP ${resp.code})")
+                    j?.optString("text", "").orEmpty().trim()
+                }
+            }
+        }
+
+    // ── Mesh VPN & Compute Grid Telemetry ────────────────────────────────────
+
+    suspend fun getMeshSummary(session: UserSession): Result<MeshSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/admin/network/mesh")
+                .withAuth(session.token)
+                .get()
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                val peers = j.optJSONArray("peers")
+                MeshSummary(
+                    active = j.optBoolean("active", false),
+                    provider = j.optString("provider", "none"),
+                    displayName = j.optString("display_name", j.optString("provider", "None")),
+                    ip = j.optString("ip", ""),
+                    fqdn = j.optString("fqdn", j.optString("tailnet", "")),
+                    peersCount = peers?.length() ?: 0,
+                    meshOnly = j.optBoolean("mesh_only", false)
+                )
+            }
+        }
+    }
+
+    suspend fun getGridSummary(session: UserSession): Result<GridSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/admin/grid/nodes")
+                .withAuth(session.token)
+                .get()
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                val sum = j.optJSONObject("cluster_summary")
+                GridSummary(
+                    onlineCount = sum?.optInt("online_count", j.optInt("online_count", 0)) ?: j.optInt("online_count", 0),
+                    registeredCount = sum?.optInt("registered_count", j.optInt("registered_count", 0)) ?: 0,
+                    totalCpuCores = sum?.optInt("total_cpu_cores", 0) ?: 0,
+                    totalRamGb = sum?.optDouble("total_ram_gb", 0.0) ?: 0.0,
+                    gpuNodes = sum?.optInt("gpu_nodes", 0) ?: 0,
+                    totalVramGb = sum?.optDouble("total_vram_gb", 0.0) ?: 0.0,
+                    totalModels = sum?.optInt("total_models", 0) ?: 0,
+                    activeJobs = sum?.optInt("active_jobs", 0) ?: 0
+                )
+            }
+        }
+    }
+
+    // ── Proactive Reminders (/api/reminders) ─────────────────────────────────
+
+    suspend fun listReminders(session: UserSession): Result<List<ReminderItem>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/reminders")
+                .withAuth(session.token)
+                .get()
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                val j = JSONObject(resp.body?.string() ?: "{}")
+                val arr = j.optJSONArray("reminders") ?: JSONArray()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        add(
+                            ReminderItem(
+                                id = o.optInt("id", 0),
+                                message = o.optString("message", ""),
+                                dueAtUtc = o.optString("due_at_utc", ""),
+                                intervalSeconds = o.optInt("interval_seconds", 0),
+                                status = o.optString("status", "pending")
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun createReminder(session: UserSession, delayMinutes: Int, message: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = JSONObject()
+                    .put("in_minutes", delayMinutes.coerceAtLeast(1))
+                    .put("message", message.trim())
+                    .toString()
+                val req = Request.Builder()
+                    .url("${session.serverUrl}/api/reminders")
+                    .withAuth(session.token)
+                    .post(body.toRequestBody(jsonMediaType))
+                    .build()
+                quickHttp.newCall(req).execute().use { resp ->
+                    checkAuthFailure(resp)
+                    val raw = resp.body?.string() ?: "{}"
+                    val j = runCatching { JSONObject(raw) }.getOrNull()
+                    if (!resp.isSuccessful) error(j?.optString("error")?.ifBlank { null } ?: "HTTP ${resp.code}")
+                    "Reminder scheduled in ${delayMinutes}m."
+                }
+            }
+        }
+
+    suspend fun deleteReminder(session: UserSession, id: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${session.serverUrl}/api/reminders/$id")
+                .withAuth(session.token)
+                .delete()
+                .build()
+            quickHttp.newCall(req).execute().use { resp ->
+                checkAuthFailure(resp)
+                if (!resp.isSuccessful) error("HTTP ${resp.code}")
             }
         }
     }

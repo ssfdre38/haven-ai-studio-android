@@ -1,9 +1,15 @@
 package com.barrersoftware.havenstudio.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.util.Base64
+import androidx.core.content.ContextCompat
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -27,7 +34,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -65,6 +74,72 @@ fun ChatScreen(
     var modelMenuOpen by remember { mutableStateOf(false) }
     var effortMenuOpen by remember { mutableStateOf(false) }
     var showConversationsSheet by remember { mutableStateOf(false) }
+    var isRecording by remember { mutableStateOf(false) }
+    var activeRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var activeRecordFile by remember { mutableStateOf<File?>(null) }
+
+    fun startVoiceRecording() {
+        runCatching {
+            val outFile = File(context.cacheDir, "haven_voice_input.m4a")
+            if (outFile.exists()) outFile.delete()
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            rec.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(16000)
+                setAudioEncodingBitRate(64000)
+                setOutputFile(outFile.absolutePath)
+                prepare()
+                start()
+            }
+            activeRecorder = rec
+            activeRecordFile = outFile
+            isRecording = true
+        }.onFailure {
+            isRecording = false
+            activeRecorder = null
+        }
+    }
+
+    fun stopAndTranscribeVoice() {
+        val rec = activeRecorder
+        val file = activeRecordFile
+        activeRecorder = null
+        isRecording = false
+        runCatching {
+            rec?.stop()
+            rec?.release()
+        }
+        if (file != null && file.exists() && file.length() > 0) {
+            val bytes = file.readBytes()
+            file.delete()
+            vm.transcribeVoiceBytes(bytes, "audio/mp4") { text ->
+                draft = if (draft.isBlank()) text else "$draft $text"
+            }
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startVoiceRecording()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                activeRecorder?.stop()
+                activeRecorder?.release()
+            }
+            activeRecorder = null
+        }
+    }
     val selectedModelMeta = remember(ui.models, ui.selectedModelId) {
         ui.models.firstOrNull { it.id == ui.selectedModelId }
     }
@@ -467,6 +542,8 @@ fun ChatScreen(
                     ChatMessageBubble(
                         msg = msg,
                         companionName = ui.companion.name,
+                        isSpeaking = ui.speakingMessageId == msg.id,
+                        onSpeak = { vm.speakMessage(msg.id, msg.content) },
                         onSaveImage = { b64 -> vm.saveBase64PngToGallery(b64) }
                     )
                 }
@@ -517,13 +594,36 @@ fun ChatScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                enabled = !ui.isStreaming
+                enabled = !ui.isStreaming && !isRecording
             ) {
                 Icon(
                     Icons.Default.AddPhotoAlternate,
                     contentDescription = "Attach vision photo",
                     tint = HavenCyanBright
                 )
+            }
+
+            IconButton(
+                onClick = {
+                    if (isRecording) {
+                        stopAndTranscribeVoice()
+                    } else {
+                        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        if (hasPerm) startVoiceRecording()
+                        else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                enabled = !ui.isStreaming && !ui.isTranscribingVoice
+            ) {
+                if (ui.isTranscribingVoice) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = HavenCyanBright)
+                } else {
+                    Icon(
+                        imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
+                        contentDescription = if (isRecording) "Stop recording" else "Voice input",
+                        tint = if (isRecording) HavenRed else HavenVioletBright
+                    )
+                }
             }
 
             OutlinedTextField(
@@ -592,6 +692,8 @@ private fun QuickPromptCard(title: String, subtitle: String, onClick: () -> Unit
 private fun ChatMessageBubble(
     msg: ChatUiMessage,
     companionName: String,
+    isSpeaking: Boolean,
+    onSpeak: () -> Unit,
     onSaveImage: (String) -> Unit
 ) {
     val isUser = msg.role == "user"
@@ -668,6 +770,29 @@ private fun ChatMessageBubble(
                         fontSize = 14.sp,
                         lineHeight = 20.sp
                     )
+                    if (!isUser && !msg.isStreaming) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = onSpeak,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.height(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = if (isSpeaking) "Stop audio" else "Read aloud",
+                                    tint = if (isSpeaking) HavenRed else HavenCyanBright,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isSpeaking) "Stop" else "Speak",
+                                    fontSize = 11.sp,
+                                    color = if (isSpeaking) HavenRed else HavenCyanBright
+                                )
+                            }
+                        }
+                    }
                 }
                 if (msg.isStreaming) {
                     Spacer(Modifier.height(6.dp))
