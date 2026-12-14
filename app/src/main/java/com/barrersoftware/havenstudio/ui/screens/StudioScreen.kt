@@ -62,13 +62,16 @@ fun StudioScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Haven Diffusion Studio",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = HavenTextPrimary
+                        color = HavenTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     Spacer(Modifier.width(8.dp))
                     StatusDot(online = ui.stackStatus.diffusionOnline)
@@ -81,6 +84,7 @@ fun StudioScreen(
                     color = HavenTextMuted
                 )
             }
+            Spacer(Modifier.width(8.dp))
             IconButton(onClick = { vm.refreshDiffusionLists() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = HavenCyanBright)
             }
@@ -132,7 +136,7 @@ fun StudioScreen(
                         ) {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = HavenBg)
                             Spacer(Modifier.width(4.dp))
-                            Text("Save PNG", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HavenBg)
+                            Text("Save PNG", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HavenBg, maxLines = 1, softWrap = false)
                         }
                     }
                 }

@@ -29,8 +29,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.barrersoftware.havenstudio.BuildConfig
 import com.barrersoftware.havenstudio.HavenStudioUiState
 import com.barrersoftware.havenstudio.HavenViewModel
 import com.barrersoftware.havenstudio.api.AuthConfig
@@ -118,7 +120,7 @@ fun ConnectScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             BadgePill("haven-server-cs", HavenVioletBright)
             BadgePill("100% Local", HavenCyanBright)
-            BadgePill("v1.2.0", HavenGreen)
+            BadgePill("v${BuildConfig.VERSION_NAME}", HavenGreen)
         }
 
         Spacer(Modifier.height(18.dp))
@@ -163,7 +165,10 @@ fun ConnectScreen(
                         "Manual Server Address",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = HavenTextPrimary
+                        color = HavenTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                     TextButton(
                         onClick = {
@@ -186,7 +191,7 @@ fun ConnectScreen(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Text("Check Connection", fontSize = 12.sp, color = HavenCyanBright)
+                        Text("Check Connection", fontSize = 12.sp, color = HavenCyanBright, maxLines = 1, softWrap = false)
                     }
                 }
 
@@ -337,13 +342,18 @@ fun ConnectScreen(
                             if (isRegisterMode) "Create Admin / User Account" else "Sign In to Haven Server",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.sp,
-                            color = HavenTextPrimary
+                            color = HavenTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
                         TextButton(onClick = { isRegisterMode = !isRegisterMode }) {
                             Text(
                                 if (isRegisterMode) "Have an account?" else "First run? Register",
                                 fontSize = 12.sp,
-                                color = HavenCyanBright
+                                color = HavenCyanBright,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

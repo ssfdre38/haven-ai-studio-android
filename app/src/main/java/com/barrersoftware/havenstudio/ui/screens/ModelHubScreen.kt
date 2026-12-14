@@ -96,7 +96,7 @@ fun ModelHubScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         "Sovereign Model Hub",
                         fontSize = 20.sp,
@@ -109,6 +109,7 @@ fun ModelHubScreen(
                         color = HavenTextMuted
                     )
                 }
+                Spacer(Modifier.width(8.dp))
                 IconButton(onClick = { vm.refreshModelHub() }) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh Hub", tint = HavenCyanBright)
                 }
@@ -335,12 +336,18 @@ private fun DownloadJobCard(job: HubDownloadJob, onCancel: () -> Unit) {
                     Text(
                         "${String.format("%.1f", job.percent)}% · ${formatBytes(job.bytesDownloaded)} / ${formatBytes(job.totalBytes)}",
                         fontSize = 11.sp,
-                        color = HavenTextMuted
+                        color = HavenTextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         "${String.format("%.1f", job.speedMbps)} MB/s · ETA ${formatEta(job.etaSeconds)}",
                         fontSize = 11.sp,
-                        color = HavenCyanBright
+                        color = HavenCyanBright,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

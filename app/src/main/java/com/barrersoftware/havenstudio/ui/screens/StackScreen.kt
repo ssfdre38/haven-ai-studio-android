@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.barrersoftware.havenstudio.HavenStudioUiState
@@ -96,12 +97,14 @@ fun StackScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "Haven Sovereign Stack",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = HavenTextPrimary
+                    color = HavenTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     "Control Plane v${st.controlPlaneVersion} · ${ui.session.username}",
@@ -109,6 +112,7 @@ fun StackScreen(
                     color = HavenTextMuted
                 )
             }
+            Spacer(Modifier.width(8.dp))
             IconButton(onClick = { vm.refreshStackAndCompanion() }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh telemetry", tint = HavenCyanBright)
             }
@@ -170,7 +174,7 @@ fun StackScreen(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
-                            Text("↻ Sync AGY Models", fontSize = 12.sp, color = HavenCyanBright)
+                            Text("↻ Sync AGY Models", fontSize = 12.sp, color = HavenCyanBright, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         OutlinedButton(
                             onClick = { vm.recycleAgyWorkers() },
@@ -178,7 +182,7 @@ fun StackScreen(
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = PaddingValues(vertical = 6.dp)
                         ) {
-                            Text("♻ Recycle Workers", fontSize = 12.sp, color = HavenAmber)
+                            Text("♻ Recycle Workers", fontSize = 12.sp, color = HavenAmber, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }

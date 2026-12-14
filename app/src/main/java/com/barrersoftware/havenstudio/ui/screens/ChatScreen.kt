@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -46,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -181,12 +184,14 @@ fun ChatScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             "Synced Conversations",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = HavenTextPrimary
+                            color = HavenTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             "Shared live with your Haven Web UI SQLite database",
@@ -194,6 +199,7 @@ fun ChatScreen(
                             color = HavenTextMuted
                         )
                     }
+                    Spacer(Modifier.width(12.dp))
                     Button(
                         onClick = {
                             vm.startNewConversation()
@@ -201,11 +207,18 @@ fun ChatScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = HavenViolet),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
                         Spacer(Modifier.width(4.dp))
-                        Text("New Chat", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(
+                            "New Chat",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
 
@@ -335,7 +348,8 @@ fun ChatScreen(
                             fontSize = 15.sp,
                             color = HavenTextPrimary,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         val (wsLabel, wsColor) = when (ui.wsState) {
                             WsConnectionState.CONNECTED -> "WS Live" to HavenGreen
@@ -355,7 +369,7 @@ fun ChatScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box {
+                        Box(modifier = Modifier.weight(1f, fill = false)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -369,7 +383,7 @@ fun ChatScreen(
                                     color = HavenCyanBright,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = if (selectedModelMeta?.efforts?.isNotEmpty() == true) 135.dp else 185.dp)
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 Icon(
                                     Icons.Default.ArrowDropDown,
@@ -484,26 +498,28 @@ fun ChatScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(24.dp),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(ui.companion.avatar.ifBlank { "✦" }, fontSize = 44.sp)
-                Spacer(Modifier.height(10.dp))
+                Text(ui.companion.avatar.ifBlank { "✦" }, fontSize = 36.sp)
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = ui.companion.name.ifBlank { "Haven" },
-                    fontSize = 24.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = HavenTextPrimary
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
                     text = ui.companion.tagline,
                     fontSize = 13.sp,
                     color = HavenTextMuted,
-                    lineHeight = 19.sp
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(14.dp))
 
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -585,7 +601,7 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(HavenSurface)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -594,7 +610,8 @@ fun ChatScreen(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
                 },
-                enabled = !ui.isStreaming && !isRecording
+                enabled = !ui.isStreaming && !isRecording,
+                modifier = Modifier.size(40.dp)
             ) {
                 Icon(
                     Icons.Default.AddPhotoAlternate,
@@ -613,7 +630,8 @@ fun ChatScreen(
                         else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                     }
                 },
-                enabled = !ui.isStreaming && !ui.isTranscribingVoice
+                enabled = !ui.isStreaming && !ui.isTranscribingVoice,
+                modifier = Modifier.size(40.dp)
             ) {
                 if (ui.isTranscribingVoice) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = HavenCyanBright)
@@ -626,15 +644,19 @@ fun ChatScreen(
                 }
             }
 
+            Spacer(Modifier.width(4.dp))
+
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.weight(1f),
                 placeholder = {
                     Text(
-                        if (ui.agentModeEnabled) "Ask ${ui.companion.name} (Agent + HMB + MCP)…"
-                        else "Message ${ui.companion.name} or /imagine…",
-                        fontSize = 14.sp
+                        if (ui.agentModeEnabled) "Ask ${ui.companion.name} (Agent)…"
+                        else "Message ${ui.companion.name}…",
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 },
                 maxLines = 4,
@@ -647,7 +669,7 @@ fun ChatScreen(
                 )
             )
 
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
 
             FilledIconButton(
                 onClick = {
