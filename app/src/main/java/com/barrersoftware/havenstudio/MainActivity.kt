@@ -7,6 +7,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -93,11 +94,12 @@ private fun HavenStudioApp(vm: HavenViewModel = viewModel()) {
             }
         }
     ) { innerPadding ->
+        val bottomBarPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding())
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
-                .consumeWindowInsets(innerPadding)
+                .padding(bottomBarPadding)
+                .consumeWindowInsets(bottomBarPadding)
         ) {
             when (ui.activeTab) {
                 StudioTab.CHAT -> ChatScreen(ui = ui, vm = vm)
