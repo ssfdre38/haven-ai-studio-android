@@ -12,4 +12,4 @@ Haven AI Studio for Android (`com.barrersoftware.havenstudio`) is **multi-licens
 - **Commercial License Required** for closed-source corporate rebranding, proprietary mobile app bundles, or white-label redistribution without AGPLv3 source disclosure.
 - **100% User Ownership:** Your chats, photos, companion personas, HMB memories, and generated images belong 100% to you under every license tier.
 
-**Commercial / OEM Inquiries:** Daniel Elliott (Barrer Software) · `ssfdre38@gmail.com` · https://haven.barrersoftware.com
+**Commercial / OEM Inquiries:** Daniel Elliott (Barrer Software) · `sales@barrersoftware.com` · https://haven.barrersoftware.com
